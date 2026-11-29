@@ -278,13 +278,14 @@
   .mob-title { font-size: 13px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-muted); margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
   .mob-title .mob-clock { font-size: 15px; letter-spacing: 0; text-transform: none; color: var(--text); font-variant-numeric: tabular-nums; }
 
-  .mob-next { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .mob-next-item { border-radius: 12px; padding: 10px 8px; background: var(--sc-bg); border: 1px solid var(--sc-line); border-top: 3px solid var(--sc); text-align: center; cursor: pointer; }
-  .mob-next-item .d { font-size: 13px; font-weight: 700; color: var(--text-muted); }
-  .mob-next-item .s { font-size: 22px; font-weight: 800; color: var(--sc); line-height: 1.2; margin: 2px 0; }
-  .mob-next-item .t { font-size: 13px; font-weight: 600; }
+  .mob-next { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+  .mob-next-item { border-radius: 12px; padding: 8px 1px; background: var(--sc-bg); border: 1px solid var(--sc-line); border-top: 3px solid var(--sc); text-align: center; cursor: pointer; min-width: 0; }
+  .mob-next-item .d { font-size: 12px; font-weight: 700; color: var(--text-muted); }
+  .mob-next-item .s { font-size: 19px; font-weight: 800; color: var(--sc); line-height: 1.2; margin: 2px 0; }
+  .mob-next-item .t { font-size: 10.5px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
   .mob-next-item.is-off { --sc: var(--text-muted); --sc-bg: #fff; --sc-line: var(--line); }
-  .mob-next-item .now { display: inline-block; margin-top: 4px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; background: var(--sc); color: #fff; border-radius: 5px; padding: 1px 6px; }
+  .mob-next-item .now { display: inline-block; margin-top: 4px; font-size: 9px; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; background: var(--sc); color: #fff; border-radius: 5px; padding: 1px 6px; }
+  @media (max-width: 340px) { .mob-next-item .s, .mob-next-item.is-office .s { font-size: 15px; } .mob-next-item .now { padding: 1px 3px; letter-spacing: 0; } }
 
   .mob-now-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--sc-bg); border-left: 3px solid var(--sc); margin-bottom: 8px; }
   .mob-now-head .n { font-weight: 800; color: var(--sc); font-size: 17px; }
@@ -437,6 +438,6 @@
   <script src="js/push.js?v=20261015a"></script>
   <script src="js/constants.js?v=20261026a"></script>
   <script src="js/swap-common.js?v=20261015a"></script>
-  <script src="js/raspored.js?v=20261127a"></script>
+  <script src="js/raspored.js?v=20261129a"></script>
 </body>
 </html>

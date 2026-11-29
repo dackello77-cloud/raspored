@@ -325,17 +325,17 @@ async function renderLockedSchedule(session, shiftTypes) {
       <p>${LOCK_TEXT}</p>
       ${sub}
     </div>`;
-  // Danas, sutra i prekosutra: pravi raspored samo za ta tri dana.
+  // Narednih 5 dana (od danas): pravi raspored samo za te dane.
   const now = belgradeNow();
-  const dates = [0, 1, 2].map(i => mobIso(mobAddDays(now, i)));
+  const dates = [0, 1, 2, 3, 4].map(i => mobIso(mobAddDays(now, i)));
   const [{ data }, sick] = await Promise.all([
     sb.from("schedule")
       .select("date, shift_code, is_leader, is_medju_smena, employee_id, employees!schedule_employee_id_fkey(funkcija, profiles(full_name, username))")
-      .gte("date", dates[0]).lte("date", dates[2]),
-    sickFetch(dates[0], dates[2]),
+      .gte("date", dates[0]).lte("date", dates[dates.length - 1]),
+    sickFetch(dates[0], dates[dates.length - 1]),
   ]);
   const byDate = groupByDateAndShift(data || [], sick);
-  // tri dana mogu preći u naredni mesec — redovi idu u jednu sekciju
+  // dani mogu preći u naredni mesec — redovi idu u jednu sekciju
   let section = null;
   [...new Set(dates.map(d => d.slice(0, 7)))].forEach(ym => {
     const [y, m] = ym.split("-").map(Number);
@@ -345,7 +345,7 @@ async function renderLockedSchedule(session, shiftTypes) {
     if (!section) section = s;
     else s.querySelectorAll(".day-row").forEach(r => { const rows = section.querySelectorAll(".day-row"); rows[rows.length - 1].after(r); });
   });
-  section.querySelector(".month-header span").textContent = "Danas, sutra i prekosutra";
+  section.querySelector(".month-header span").textContent = "Narednih 5 dana";
   container.querySelector(".lock-today").appendChild(section);
 }
 
@@ -592,7 +592,7 @@ function mobRender() {
   const nowM = now.getHours() * 60 + now.getMinutes();
   let html = "";
 
-  // Moje smene (sa početkom/krajem) — za "naredne 3" i "narednih 30 dana".
+  // Moje smene (sa početkom/krajem) — za "narednih 5" i "narednih 30 dana".
   const mine = mobOfficeDays(now, today);
   if (MOB.vacRound) {
     const [y, m, d] = MOB.vacRound.start_date.split("-");
@@ -613,9 +613,10 @@ function mobRender() {
     });
     mine.sort((x, y) => x.start - y.start);
 
-    // Naredna 3 dana: danas, sutra, prekosutra — smena ili S (slobodan).
-    const labels = ["Danas", "Sutra", "Prekosutra"];
-    html += `<section class="mob-card"><div class="mob-title">Tvoja naredna 3 dana</div><div class="mob-next">${labels.map((lbl, i) => {
+    // Narednih 5 dana: danas, sutra, pa naziv dana u nedelji — smena ili S (slobodan).
+    const NEXT_DAYS = 5;
+    const labels = Array.from({ length: NEXT_DAYS }, (_, i) => i === 0 ? "Danas" : i === 1 ? "Sutra" : DOW_SR[mobAddDays(now, i).getDay()]);
+    html += `<section class="mob-card"><div class="mob-title">Tvojih narednih ${NEXT_DAYS} dana</div><div class="mob-next">${labels.map((lbl, i) => {
       const iso = mobIso(mobAddDays(now, i));
       const m = mine.find(x => x.date === iso);
       if (!m) {
@@ -625,7 +626,7 @@ function mobRender() {
       return `<div class="mob-next-item shift-${m.isMS ? "MS" : m.code}${m.office ? " is-office" : ""}" data-day="${iso}">
           <div class="d">${lbl}</div>
           <div class="s">${mobBadge(m)}</div>
-          <div class="t">${m.office ? m.office.label : mobTimeLabel(m.code, m.isMS)}</div>
+          <div class="t">${m.office ? m.office.label : mobTimeLabel(m.code, m.isMS).replace(/:00/g, "")}</div>
           ${running ? '<span class="now">U toku</span>' : ""}
         </div>`;
     }).join("")}</div></section>`;
