@@ -632,7 +632,7 @@ function mobRender() {
     }).join("")}</div></section>`;
   }
 
-  // Ko sada radi (dole se proširuje na ceo današnji dan), ispod raspored za sutra i prekosutra.
+  // Ko sada radi (dole se proširuje na ceo današnji dan), ispod raspored za naredna 4 dana.
   if (MOB.shiftTypes.length) {
     const cur = mobCurrentShift(now);
     const clock = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
@@ -664,13 +664,15 @@ function mobRender() {
       <button type="button" class="mob-expand" data-expand="${today}">${openToday ? "Sakrij raspored za danas ▴" : "Ceo raspored za danas ▾"}</button>
     </section>`;
 
-    // Sutra i prekosutra: dodir otvara ceo raspored za taj dan.
-    [["Sutra", 1], ["Prekosutra", 2]].forEach(([lbl, i]) => {
+    // Naredna 4 dana (sutra, prekosutra, pa dani u nedelji): dodir otvara ceo raspored za taj dan.
+    const DOW_ZA = ["nedelju", "ponedeljak", "utorak", "sredu", "četvrtak", "petak", "subotu"];
+    [1, 2, 3, 4].forEach(i => {
       const iso = mobIso(mobAddDays(now, i));
       const open = MOB.open.has(iso);
+      const title = i === 1 ? "Raspored sutra" : i === 2 ? "Raspored prekosutra" : `Raspored za ${DOW_ZA[mobAddDays(now, i).getDay()]}`;
       html += `<section class="mob-card mob-daycard">
           <button type="button" class="mob-daycard-head" data-expand="${iso}">
-            <span class="mob-title">Raspored ${lbl.toLowerCase()}</span>
+            <span class="mob-title">${title}</span>
             <span class="mob-daycard-date">${zmFmtDate(iso).replace(/ \d{4}\.$/, "")} <span class="chev">${open ? "▴" : "▾"}</span></span>
           </button>
           ${open ? `<div class="mob-fullday">${mobFullDayHtml(iso)}</div>` : ""}
