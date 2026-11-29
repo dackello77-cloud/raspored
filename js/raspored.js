@@ -631,7 +631,7 @@ function mobRender() {
           <div class="t">${m.office ? m.office.label : mobTimeLabel(m.code, m.isMS).replace(/:00/g, "")}</div>
           ${running ? '<span class="now">U toku</span>' : ""}
         </div>`;
-    }).join("")}</div>${MOB.pick && MOB.shiftTypes.length
+    }).join("")}</div><p class="mob-hint">Klikom na dan vidite raspored za ceo dan.</p>${MOB.pick && MOB.shiftTypes.length
       ? `<div class="mob-fullday"><div class="mob-fullday-date">Raspored za ${zmFmtDate(MOB.pick)}</div>${mobFullDayHtml(MOB.pick)}</div>`
       : ""}</section>`;
   }
