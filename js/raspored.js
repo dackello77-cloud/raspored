@@ -455,8 +455,8 @@ zmOnDone = async (msg, isError) => {
 // ---------- Mobilni prikaz (telefon) ----------
 // Bez prijave: ko sada radi. Prijavljeni zaposleni: naredne 3 smene, ko sada radi,
 // i njegovih narednih 30 dana. Dodir na dan: ceo raspored tog dana (Admin/OM/HR) ili lista za zamenu.
-// open = dani (datum) čiji je ceo raspored otvoren na početnoj strani telefona.
-const MOB = { byDate: {}, shiftTypes: [], officeOff: new Set(), vacRound: null, open: new Set() };
+// pick = dan (datum) iz kartice "Tvojih narednih 5 dana" čiji je ceo raspored otvoren ispod nje.
+const MOB = { byDate: {}, shiftTypes: [], officeOff: new Set(), vacRound: null, pick: null };
 // Koliko narednih dana zaposleni vidi na telefonu ("Tvojih narednih 30 dana").
 const MOB_DAYS = 30;
 
@@ -614,25 +614,29 @@ function mobRender() {
     mine.sort((x, y) => x.start - y.start);
 
     // Narednih 5 dana: danas, sutra, pa naziv dana u nedelji — smena ili S (slobodan).
+    // Dodir na dan otvara (ili zatvara) ceo raspored tog dana ispod kartica.
     const NEXT_DAYS = 5;
+    if (MOB.pick && (MOB.pick < today || MOB.pick > mobIso(mobAddDays(now, NEXT_DAYS - 1)))) MOB.pick = null;
     const labels = Array.from({ length: NEXT_DAYS }, (_, i) => i === 0 ? "Danas" : i === 1 ? "Sutra" : DOW_SR[mobAddDays(now, i).getDay()]);
     html += `<section class="mob-card"><div class="mob-title">Tvojih narednih ${NEXT_DAYS} dana</div><div class="mob-next">${labels.map((lbl, i) => {
       const iso = mobIso(mobAddDays(now, i));
       const m = mine.find(x => x.date === iso);
       if (!m) {
-        return `<div class="mob-next-item is-off" data-day="${iso}"><div class="d">${lbl}</div><div class="s">S</div><div class="t">${mobOffText(iso)}</div></div>`;
+        return `<div class="mob-next-item is-off${MOB.pick === iso ? " sel" : ""}" data-pick="${iso}"><div class="d">${lbl}</div><div class="s">S</div><div class="t">${mobOffText(iso)}</div></div>`;
       }
       const running = m.start <= nowM && nowM < m.end;
-      return `<div class="mob-next-item shift-${m.isMS ? "MS" : m.code}${m.office ? " is-office" : ""}" data-day="${iso}">
+      return `<div class="mob-next-item shift-${m.isMS ? "MS" : m.code}${m.office ? " is-office" : ""}${MOB.pick === iso ? " sel" : ""}" data-pick="${iso}">
           <div class="d">${lbl}</div>
           <div class="s">${mobBadge(m)}</div>
           <div class="t">${m.office ? m.office.label : mobTimeLabel(m.code, m.isMS).replace(/:00/g, "")}</div>
           ${running ? '<span class="now">U toku</span>' : ""}
         </div>`;
-    }).join("")}</div></section>`;
+    }).join("")}</div>${MOB.pick && MOB.shiftTypes.length
+      ? `<div class="mob-fullday"><div class="mob-fullday-date">Raspored za ${zmFmtDate(MOB.pick)}</div>${mobFullDayHtml(MOB.pick)}</div>`
+      : ""}</section>`;
   }
 
-  // Ko sada radi (dole se proširuje na ceo današnji dan), ispod raspored za naredna 4 dana.
+  // Ko sada radi.
   if (MOB.shiftTypes.length) {
     const cur = mobCurrentShift(now);
     const clock = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
@@ -659,25 +663,7 @@ function mobRender() {
     } else {
       html += '<div class="mob-empty">Trenutno nema smene.</div>';
     }
-    const openToday = MOB.open.has(today);
-    html += `${openToday ? `<div class="mob-fullday">${mobFullDayHtml(today)}</div>` : ""}
-      <button type="button" class="mob-expand" data-expand="${today}">${openToday ? "Sakrij raspored za danas ▴" : "Ceo raspored za danas ▾"}</button>
-    </section>`;
-
-    // Naredna 4 dana (sutra, prekosutra, pa dani u nedelji): dodir otvara ceo raspored za taj dan.
-    const DOW_ZA = ["nedelju", "ponedeljak", "utorak", "sredu", "četvrtak", "petak", "subotu"];
-    [1, 2, 3, 4].forEach(i => {
-      const iso = mobIso(mobAddDays(now, i));
-      const open = MOB.open.has(iso);
-      const title = i === 1 ? "Raspored sutra" : i === 2 ? "Raspored prekosutra" : `Raspored za ${DOW_ZA[mobAddDays(now, i).getDay()]}`;
-      html += `<section class="mob-card mob-daycard">
-          <button type="button" class="mob-daycard-head" data-expand="${iso}">
-            <span class="mob-title">${title}</span>
-            <span class="mob-daycard-date">${zmFmtDate(iso).replace(/ \d{4}\.$/, "")} <span class="chev">${open ? "▴" : "▾"}</span></span>
-          </button>
-          ${open ? `<div class="mob-fullday">${mobFullDayHtml(iso)}</div>` : ""}
-        </section>`;
-    });
+    html += "</section>";
   }
 
   // Mojih narednih 30 dana.
@@ -916,10 +902,9 @@ function mobOpenDay(date) {
 document.addEventListener("click", (ev) => {
   const t = ev.target;
   if (!t.closest) return;
-  const exp = t.closest("#mobile-home [data-expand]");
-  if (exp) {
-    const d = exp.dataset.expand;
-    if (MOB.open.has(d)) MOB.open.delete(d); else MOB.open.add(d);
+  const pick = t.closest("#mobile-home [data-pick]");
+  if (pick) {
+    MOB.pick = MOB.pick === pick.dataset.pick ? null : pick.dataset.pick;
     mobRender();
     return;
   }
