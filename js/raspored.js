@@ -613,17 +613,17 @@ function mobRender() {
     mine.sort((x, y) => x.start - y.start);
 
     // Narednih 5 dana: danas, sutra, pa naziv dana u nedelji — smena ili S (slobodan).
-    // Dodir na dan otvara raspored tog dana u prozoru (mobOpenDay).
+    // Dodir na dan otvara ceo raspored tog dana u prozoru — za sve (i radnike).
     const NEXT_DAYS = 5;
     const labels = Array.from({ length: NEXT_DAYS }, (_, i) => i === 0 ? "Danas" : i === 1 ? "Sutra" : DOW_SR[mobAddDays(now, i).getDay()]);
     html += `<section class="mob-card"><div class="mob-title">Tvojih narednih ${NEXT_DAYS} dana</div><div class="mob-next">${labels.map((lbl, i) => {
       const iso = mobIso(mobAddDays(now, i));
       const m = mine.find(x => x.date === iso);
       if (!m) {
-        return `<div class="mob-next-item is-off" data-day="${iso}"><div class="d">${lbl}</div><div class="s">S</div><div class="t">${mobOffText(iso)}</div></div>`;
+        return `<div class="mob-next-item is-off" data-fullday="${iso}"><div class="d">${lbl}</div><div class="s">S</div><div class="t">${mobOffText(iso)}</div></div>`;
       }
       const running = m.start <= nowM && nowM < m.end;
-      return `<div class="mob-next-item shift-${m.isMS ? "MS" : m.code}${m.office ? " is-office" : ""}" data-day="${iso}">
+      return `<div class="mob-next-item shift-${m.isMS ? "MS" : m.code}${m.office ? " is-office" : ""}" data-fullday="${iso}">
           <div class="d">${lbl}</div>
           <div class="s">${mobBadge(m)}</div>
           <div class="t">${m.office ? m.office.label : mobTimeLabel(m.code, m.isMS).replace(/:00/g, "")}</div>
@@ -867,8 +867,10 @@ function mobOpenSwapDay(date, note) {
 }
 
 // Ceo raspored za jedan dan (prozor odozdo) — Admin, Office manager, HR manager.
-function mobOpenDay(date) {
-  if (!RASPORED_FULL) { mobSwapGate(date); return; }
+// full = true (kartica "Tvojih narednih 5 dana"): ceo raspored dana vide svi, ali samo
+// Admin/OM/HR mogu odatle da biraju radnike; ostali u "30 dana" dobijaju listu za zamenu.
+function mobOpenDay(date, full = false) {
+  if (!RASPORED_FULL && !full) { mobSwapGate(date); return; }
   document.querySelector(".day-sheet-overlay")?.remove();
   const day = MOB.byDate[date] || { I: [], II: [], III: [] };
   const d = new Date(date + "T00:00:00");
@@ -878,9 +880,9 @@ function mobOpenDay(date) {
     sections.push(`<section class="mob-card">
       <div class="mob-now-head shift-${st.code}"><span class="shift-icon">${SHIFT_ICON_SVG[st.code] || ""}</span>
         <span class="n">${st.label}</span><span class="t">${shiftTimeLabel(st)}</span></div>
-      <div class="mob-people">${mobPeopleHtml(list.filter(p => !p.isMS), true)}</div>
+      <div class="mob-people">${mobPeopleHtml(list.filter(p => !p.isMS), RASPORED_FULL)}</div>
       ${MS_LABEL[st.code] && list.some(p => p.isMS)
-        ? `<div class="mob-sub shift-MS">Međusmena ${MS_LABEL[st.code].replace("MS ", "")}</div><div class="mob-people">${mobPeopleHtml(list.filter(p => p.isMS), true)}</div>`
+        ? `<div class="mob-sub shift-MS">Međusmena ${MS_LABEL[st.code].replace("MS ", "")}</div><div class="mob-people">${mobPeopleHtml(list.filter(p => p.isMS), RASPORED_FULL)}</div>`
         : ""}
     </section>`);
   });
@@ -889,7 +891,7 @@ function mobOpenDay(date) {
   overlay.innerHTML = `<div class="day-sheet" data-date="${date}">
       <div class="day-sheet-head"><h3>${zmFmtDate(date)}</h3><button type="button" class="day-sheet-close" aria-label="Zatvori">✕</button></div>
       ${mobDayOffBtnHtml(date)}
-      ${RASPORED_ME_EMP ? '<p class="mob-hint">Dodir na sebe: slobodan dan · dodir na radnika iz druge smene: zamena.</p>' : ""}
+      ${RASPORED_ME_EMP && RASPORED_FULL ? '<p class="mob-hint">Dodir na sebe: slobodan dan · dodir na radnika iz druge smene: zamena.</p>' : ""}
       ${sections.join("")}
     </div>`;
   document.body.appendChild(overlay);
@@ -898,6 +900,8 @@ function mobOpenDay(date) {
 document.addEventListener("click", (ev) => {
   const t = ev.target;
   if (!t.closest) return;
+  const full = t.closest("#mobile-home [data-fullday]");
+  if (full) { mobOpenDay(full.dataset.fullday, true); return; }
   const day = t.closest("#mobile-home [data-day]");
   if (day) { mobOpenDay(day.dataset.day); return; }
   if (t.closest("#mob-full-btn")) {
