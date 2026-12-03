@@ -95,6 +95,12 @@ async function fetchScheduleForMonth(year, month) {
   return data || [];
 }
 
+// Bolovanja za raspored: radi i bez prijave (sql/migration_050), inače obična tabela.
+async function rasporedSickFetch(from, to) {
+  const { data, error } = await sb.rpc("bolovanja_raspored", { p_from: from, p_to: to });
+  return error ? sickFetch(from, to) : (data || []);
+}
+
 // sick = bolovanja (sickFetch) — osoba ostaje u smeni, samo je označena kao na bolovanju.
 function groupByDateAndShift(rows, sick = []) {
   const map = {};
@@ -303,7 +309,7 @@ async function loadAndRenderMonths() {
 
   for (const m of monthsToRender) {
     const { start, end } = monthRange(m.year, m.month);
-    const [rows, sick] = await Promise.all([fetchScheduleForMonth(m.year, m.month), sickFetch(start, end)]);
+    const [rows, sick] = await Promise.all([fetchScheduleForMonth(m.year, m.month), rasporedSickFetch(start, end)]);
     const byDate = groupByDateAndShift(rows, sick);
     container.appendChild(buildMonthSectionEl(m.year, m.month, byDate, shiftTypes, now));
   }
@@ -332,7 +338,7 @@ async function renderLockedSchedule(session, shiftTypes) {
     sb.from("schedule")
       .select("date, shift_code, is_leader, is_medju_smena, employee_id, employees!schedule_employee_id_fkey(funkcija, profiles(full_name, username))")
       .gte("date", dates[0]).lte("date", dates[dates.length - 1]),
-    sickFetch(dates[0], dates[dates.length - 1]),
+    rasporedSickFetch(dates[0], dates[dates.length - 1]),
   ]);
   const byDate = groupByDateAndShift(data || [], sick);
   // dani mogu preći u naredni mesec — redovi idu u jednu sekciju
@@ -536,7 +542,7 @@ async function mobLoad() {
     sb.from("schedule")
       .select("date, shift_code, is_leader, is_medju_smena, employee_id, employees!schedule_employee_id_fkey(funkcija, profiles(full_name, username))")
       .gte("date", from).lte("date", to).order("date"),
-    sickFetch(from, to),
+    rasporedSickFetch(from, to),
   ]);
   MOB.byDate = groupByDateAndShift(data || [], sick);
   mobRender();
