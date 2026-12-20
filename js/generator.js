@@ -467,6 +467,8 @@ const GENERATOR_ATTEMPTS = 300;
 //                 (kad zamena menja lidera ili monitoring)
 //   fondReduce:   employeeId -> broj smena manje od fonda meseca (npr. slava u ovom mesecu -> 1)
 //   history:      employeeId -> {wk, iii} prosek po mesecu iz ranijih meseci (ravnomerna raspodela)
+//   novogodisnji: true (samo januar) — 1. i 7. januara radi tačno minimum po smeni, a ko je radio za
+//                 Novu godinu (1. januar, pa III smena 31. decembra) po mogućstvu je slobodan za Božić 7. januara
 function generateRadniciSchedule(radnici, variant, year, month, weeks, weeklyOverridesMap, forcedOff, monitoringFixedForOverrides, opts) {
   opts = { ...(opts || {}) };
   const nDays = daysInMonth(year, month);
@@ -518,13 +520,14 @@ function generateRadniciSchedule(radnici, variant, year, month, weeks, weeklyOve
       // Svaki treći pokušaj puni starim redosledom (I pa III pa II) — ako novi redosled nekome uzme
       // pun fond, pobeđuje taj; inače pobeđuje raspored sa I na minimumu i punim II/III.
       { ...opts, plainFill: hasPrefs && attempt % 2 === 1, legacyOrder: seed % 3 === 2 });
-    const score = (res.iiiOver || 0) * 10000000 + res.deficit * 100000 + res.overfond.length * 10000 + (res.midweekShort || 0) * 1000 + res.weekendExtra * 2 + res.shapeCost;
+    const score = (res.iiiOver || 0) * 10000000 + res.deficit * 100000 + res.overfond.length * 10000 + (res.midweekShort || 0) * 1000 + res.weekendExtra * 2 + res.shapeCost +
+      (res.holidayShort || 0) * 20000 + (res.otherShort || 0) * 1000 + (res.ngClash || 0) * 300;
     const pref = prefScore(res);
     const fair = fairScore(res);
     if (score < bestScore || (score === bestScore && (pref < bestPref || (pref === bestPref && fair < bestFair)))) {
       best = res; bestScore = score; bestPref = pref; bestFair = fair;
     }
-    if (!opts.fairDev && !hasPrefs && !res.iiiOver && res.deficit === 0 && res.overfond.length === 0 && res.weekendExtra === 0 && res.shapeCost === 0 && !res.midweekShort) break;
+    if (!opts.fairDev && !hasPrefs && !res.iiiOver && res.deficit === 0 && res.overfond.length === 0 && res.weekendExtra === 0 && res.shapeCost === 0 && !res.midweekShort && !res.ngClash && !res.holidayShort && !res.otherShort) break;
   }
   return best;
 }
@@ -672,6 +675,11 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
     weekendLike[d] = isHolidayOrWeekendLike(dt);
     dow[d] = dt.getDay();
   }
+  // Novogodišnji filter: 1. i 7. januar se vode kao praznik, sa tačno minimalnim brojem radnika po smeni.
+  const holidayFilter = !!opts.novogodisnji && month === 1;
+  const isNgDay = (d) => holidayFilter && (d === 1 || d === 7);
+  if (holidayFilter) { weekendLike[1] = true; weekendLike[7] = true; }
+  const maxOf = (d, code) => (isNgDay(d) ? variant.mins[code] : variant.maxs[code]);
 
   const prevTail = opts.prevTail || {};
   const get = (id, d) => {
@@ -707,6 +715,12 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
     }
   });
 
+  // Koliko "smeta" da neko radi 7. januara: 2 = radio 1. januara, 1 = radio III smenu 31. decembra, 0 = nije.
+  const ngWeight = (st) => (isWorkShift(st(1)) ? 2 : st(0) === "III" ? 1 : 0);
+  const ngClashOf = (st) => (holidayFilter && isWorkShift(st(7)) ? ngWeight(st) : 0);
+  // Koliko bi se sukob povećao kad bi radnik dobio smenu dana d (za redosled pri dopuni).
+  const ngCost = (id, d) => (isNgDay(d) ? ngClashOf(x => (x === d ? "I" : get(id, x))) : 0);
+
   function countViolations(st, lo, hi, twoOffAfterBlock) {
     let v = countSeqViolations(st, lo, hi, twoOffAfterBlock);
     if (lo <= 1 && hi >= 0) v += boundaryHardViolations(st);
@@ -714,13 +728,14 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
   }
 
   // edits: { dan: novaSmena }. Proverava zaštićene dane, min/max po smeni i pravila niza.
-  function editAllowed(id, edits, allowWeekend) {
+  // endBlock: blok iz prošlog meseca sme da se završi ranije (skidanje viška 1. januara).
+  function editAllowed(id, edits, allowWeekend, endBlock = false) {
     const days = Object.keys(edits).map(Number);
     for (const d of days) {
       if (d < 1 || d > nDays || isProtected(id, d)) return false;
       if (!allowWeekend && weekendLike[d]) return false;
       const oldV = get(id, d), newV = edits[d];
-      if (isWorkShift(newV) && counts[d][newV] + 1 > variant.maxs[newV]) return false;
+      if (isWorkShift(newV) && counts[d][newV] + 1 > maxOf(d, newV)) return false;
       if (isWorkShift(oldV) && counts[d][oldV] - 1 < minOf(d, oldV)) return false;
     }
     // Ko nema čekiranu III: ne sme preko 6 III u mesecu.
@@ -730,8 +745,9 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
     }
     const lo = Math.min(...days) - 7, hi = Math.max(...days) + 7;
     const strict = zameneIds.has(id);
-    const before = countViolations(x => get(id, x), lo, hi, strict);
-    const after = countViolations(x => (x in edits ? edits[x] : get(id, x)), lo, hi, strict);
+    const count = endBlock ? countSeqViolations : countViolations;
+    const before = count(x => get(id, x), lo, hi, strict);
+    const after = count(x => (x in edits ? edits[x] : get(id, x)), lo, hi, strict);
     return after <= before;
   }
 
@@ -780,7 +796,8 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
     });
     options.forEach(o => { o.tie = rng ? rng() : 0; });
     const fairOf = (id) => (opts.fairDev && opts.fairDev[id]) ? (weekendLike[d] ? opts.fairDev[id].wk : 0) + (code === "III" ? opts.fairDev[id].iii : 0) : 0;
-    options.sort((a, b) => total[a.id] - total[b.id] || fillRank(a.id, code) - fillRank(b.id, code) ||
+    options.sort((a, b) => ngCost(a.id, d) - ngCost(b.id, d) ||
+      total[a.id] - total[b.id] || fillRank(a.id, code) - fillRank(b.id, code) ||
       a.pref - b.pref || fairOf(a.id) - fairOf(b.id) || a.tie - b.tie);
     for (const o of options) {
       if (editAllowed(o.id, o.edits, allowWeekend)) {
@@ -845,7 +862,7 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
             if (val === get(emp.id, d)) continue;
             const sc = boundaryScore(emp.id, { [d]: val });
             if (sc >= bestScore) continue;
-            if (isWorkShift(val) && counts[d][val] + 1 > variant.maxs[val]) {
+            if (isWorkShift(val) && counts[d][val] + 1 > maxOf(d, val)) {
               // Smena je puna — preuzmi je od nekog kome to ne kvari niz.
               const donor = everyone.find(o =>
                 o.id !== emp.id && get(o.id, d) === val && !isProtected(o.id, d) &&
@@ -865,7 +882,7 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
           for (const v1 of VALS) for (const v2 of VALS) {
             const edits = { [d]: v1, [d + 1]: v2 };
             if (v1 === get(emp.id, d) || v2 === get(emp.id, d + 1)) continue;
-            if (Object.entries(edits).some(([dd, val]) => isWorkShift(val) && counts[dd][val] + 1 > variant.maxs[val])) continue;
+            if (Object.entries(edits).some(([dd, val]) => isWorkShift(val) && counts[dd][val] + 1 > maxOf(dd, val))) continue;
             const sc = boundaryScore(emp.id, edits);
             if (sc < bestScore) { bestScore = sc; best = edits; }
           }
@@ -931,6 +948,92 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
   }
   everyone.forEach(e => { if (iiiN[e.id] > iiiCap[e.id]) reduceIII(e.id); });
 
+  // ---------- Nova godina / Božić ----------
+  // Ko radi i za Novu godinu i 7. januara menja deo rasporeda (niz uzastopnih dana) sa nekim kome to
+  // ne pravi isti problem. Broj ljudi po smeni ostaje isti, a pravila niza ne smeju da se pokvare.
+  // keepTotals: samo zamene koje nikom ne menjaju broj smena (posle dopune do fonda).
+  function reduceNgClash(keepTotals) {
+    if (!holidayFilter) return;
+    const free = (who, x) => !isProtected(who, x) && !notCounted[who].has(keys[x]);
+    const clash = (id) => ngClashOf(x => get(id, x));
+    const bestSwapFor = (id) => {
+      let best = null;
+      for (const o of everyone) {
+        if (o.id === id) continue;
+        const before = clash(id) + clash(o.id);
+        for (let s = 1; s <= 7; s++) {
+          // Brza provera: da li zamena koja obuhvata 7. (i eventualno 1.) januar uopšte pomaže.
+          const swapped = (who, other) => ngClashOf(x => get((x === 7 || (x === 1 && s === 1)) ? other : who, x));
+          const maybe = before - swapped(id, o.id) - swapped(o.id, id) > 0;
+          if (!maybe && s > 1) continue;
+          const ea = {}, eb = {};
+          let tA = 0, dIII = 0;
+          for (let e = s; e <= nDays && free(id, e) && free(o.id, e); e++) {
+            const va = get(id, e), vb = get(o.id, e);
+            ea[e] = vb; eb[e] = va;
+            tA += isWorkShift(vb) - isWorkShift(va);
+            dIII += (vb === "III") - (va === "III");
+            if (s > 1 && e < 7) continue; // niz mora da obuhvati 1. ili 7. januar
+            if (keepTotals && tA !== 0) continue;
+            const sa = (x) => (x in ea ? ea[x] : get(id, x)), sb = (x) => (x in eb ? eb[x] : get(o.id, x));
+            const gain = before - ngClashOf(sa) - ngClashOf(sb);
+            if (gain <= 0) continue;
+            if (dIII > 0 && iiiN[id] + dIII > iiiCap[id]) continue;
+            if (dIII < 0 && iiiN[o.id] - dIII > iiiCap[o.id]) continue;
+            const cost = -100 * gain + 5 * Math.abs(tA) + (e - s) * 0.1 + (rng ? rng() : 0);
+            if (best && cost >= best.cost) continue;
+            // Brzo odbacivanje: II -> I ili III -> I/II na spoju zamenjenog niza.
+            const badJoin = (a, b) => isWorkShift(b) && ((a === "II" && b === "I") || (a === "III" && b !== "III"));
+            if ([sa, sb].some(st => badJoin(st(s - 1), st(s)) || badJoin(st(e), st(e + 1)))) continue;
+            const ok = (who, st) => countViolations(st, s - 7, e + 7, zameneIds.has(who)) <=
+              countViolations(x => get(who, x), s - 7, e + 7, zameneIds.has(who));
+            if (!ok(id, sa) || !ok(o.id, sb)) continue;
+            best = { cost, o: o.id, ea: { ...ea }, eb: { ...eb } };
+          }
+        }
+      }
+      return best;
+    };
+    let changed = true;
+    while (changed) { // svaka zamena smanjuje ukupan sukob, pa se petlja sigurno završava
+      changed = false;
+      for (const emp of everyone) {
+        if (!clash(emp.id)) continue;
+        const best = bestSwapFor(emp.id);
+        if (!best) continue;
+        applyEdits(emp.id, best.ea);
+        applyEdits(best.o, best.eb);
+        changed = true;
+      }
+    }
+  }
+  // Višak iznad minimuma 1. i 7. januara (osnovni krug iz Excela ponekad ima jednog više) — skida se
+  // onima kojima to ne kvari niz, prvo onima koji rade oba praznika.
+  function trimNgDays() {
+    if (!holidayFilter) return;
+    [1, 7].forEach(d => SHIFT_CODES.forEach(code => {
+      while (counts[d][code] > maxOf(d, code)) {
+        const options = [];
+        everyone.forEach(e => {
+          if (get(e.id, d) !== code || notCounted[e.id].has(keys[d])) return;
+          const tie = rng ? rng() : 0;
+          [[d], [d, d + 1], [d - 1, d]].forEach(days => {
+            if (days[0] < 1 || days.some(x => !isWorkShift(get(e.id, x)))) return;
+            options.push({ id: e.id, edits: Object.fromEntries(days.map(x => [x, "OFF"])), cost: days.length * 10 - ngClashOf(x => get(e.id, x)) + tie });
+          });
+        });
+        options.sort((a, b) => a.cost - b.cost);
+        const pick = options.find(o => editAllowed(o.id, o.edits, true)) ||
+          (d === 1 && options.find(o => editAllowed(o.id, o.edits, true, true)));
+        if (!pick) break;
+        applyEdits(pick.id, pick.edits);
+      }
+    }));
+  }
+  trimNgDays();
+  reduceNgClash(false);
+  trimNgDays();
+
   // ---------- Zamene — pun fond, PRE dopune redovnih radnika ----------
   // Pored preuzetih smena (odmor), zamena radi u blokovima: najviše 5 dana rada,
   // pa 2 slobodna. Dani se idu redom da bi se blokovi nizali; smena se bira tamo
@@ -947,6 +1050,7 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
         for (let d = 1; d <= nDays; d++) {
           if (total[emp.id] >= fondOf(emp.id)) return;
           if (get(emp.id, d) !== "OFF" || isProtected(emp.id, d)) continue;
+          if (ngCost(emp.id, d) > 0) continue; // radi za Novu godinu -> slobodan za Božić (i obrnuto)
           const prev = get(emp.id, d - 1);
           // Razlika od 1 smene se ne računa — tu pokušaji (rng) biraju različito, pa pobedi najbolji raspored.
           const tie = {};
@@ -992,7 +1096,7 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
       while (counts[d][code] < minOf(d, code)) {
         const options = everyone
           .filter(e => get(e.id, d) === "OFF")
-          .sort((a, b) => total[a.id] - total[b.id] || fillRank(a.id, code) - fillRank(b.id, code));
+          .sort((a, b) => ngCost(a.id, d) - ngCost(b.id, d) || total[a.id] - total[b.id] || fillRank(a.id, code) - fillRank(b.id, code));
         const pick = options.find(e => editAllowed(e.id, { [d]: code }, true));
         if (pick) { applyEdits(pick.id, { [d]: code }); continue; }
         // Niko slobodan ne može — neko iz smene sa viškom tog dana prelazi u ovu (ako pravila dozvoljavaju).
@@ -1062,6 +1166,9 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
     if (!swapped) break;
   }
 
+  reduceNgClash(true);
+  trimNgDays();
+
   // ---------- Faza 4 — višak smena ----------
   everyone.forEach(emp => {
     for (let d = 1; d <= nDays && total[emp.id] > fondOf(emp.id); d++) {
@@ -1105,7 +1212,23 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
     if (!weekendLike[d]) ["II", "III"].forEach(c => { shapeCost += Math.max(0, variant.maxs[c] - counts[d][c]); });
   }
 
-  return { scheduleMap, fondByEmployee, fondTarget, overfond, deficit, weekendExtra, shapeCost, midweekShort, iiiOver, handoverFor };
+  // Novogodišnji filter: odstupanje od minimuma i preostali sukobi Nova godina / Božić.
+  let holidayShort = 0, otherShort = 0, ngClash = 0;
+  if (holidayFilter) {
+    for (let d = 1; d <= nDays; d++) {
+      if (midweekIII(d)) {
+        ["I", "II"].forEach(c => { otherShort += Math.max(0, minOf(d, c) - counts[d][c]); }); // III je u midweekShort
+        continue;
+      }
+      SHIFT_CODES.forEach(c => {
+        const gap = Math.max(0, minOf(d, c) - counts[d][c]);
+        if (isNgDay(d)) holidayShort += gap + Math.max(0, counts[d][c] - maxOf(d, c)); else otherShort += gap;
+      });
+    }
+    everyone.forEach(e => { ngClash += ngClashOf(x => get(e.id, x)); });
+  }
+
+  return { scheduleMap, fondByEmployee, fondTarget, overfond, deficit, weekendExtra, shapeCost, midweekShort, iiiOver, handoverFor, holidayShort, otherShort, ngClash };
 }
 
 // ------------------------------------------------------------

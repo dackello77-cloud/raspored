@@ -147,9 +147,15 @@ function genUpdateRunBtn() {
   btn.title = genSuggestApplied ? "" : "Prvo klikni \"Primeni predlog\"";
 }
 
+// Filter "Nova godina / Božić" postoji samo za januar.
+function genToggleNgFilter() {
+  document.getElementById("gen-ng-wrap").style.display = document.getElementById("gen-month").value === "1" ? "flex" : "none";
+}
+
 function genResetSuggest() {
   genSuggestApplied = false;
   document.getElementById("gen-suggestion").innerHTML = "";
+  genToggleNgFilter();
   genUpdateRunBtn();
 }
 
@@ -211,6 +217,7 @@ async function genHandleRun() {
     const iiBand = document.getElementById("gen-ii").value;
     const iiiBand = document.getElementById("gen-iii").value;
     const variant = findVariant(iBand, iiBand, iiiBand);
+    const novogodisnji = month === 1 && document.getElementById("gen-ng").checked;
 
     const [employees, zameneIds] = await Promise.all([genFetchEmployees(), genFetchZameneIds(year, month)]);
     const radnici = employees.filter(e => e.funkcija === "radnik" && !zameneIds.has(e.id));
@@ -270,7 +277,7 @@ async function genHandleRun() {
 
     const { scheduleMap: radniciMap, fondByEmployee, fondTarget, overfond, handoverFor } = generateRadniciSchedule(
       radnici, variant, year, month, weeks, weeklyOverridesMap, forcedOff, fixedMapAll,
-      { zamene, replacements, fixedNoVac, prevTail, fondReduce, history }
+      { zamene, replacements, fixedNoVac, prevTail, fondReduce, history, novogodisnji }
     );
 
     const combined = genBuildCombinedMap(radniciMap, fixedMapAll, employees);
@@ -330,7 +337,7 @@ async function genHandleRun() {
 
     // Minimum po smeni za ovaj mesec — HR ga vidi kad odobrava slobodan dan.
     await sb.from("settings").upsert(
-      { key: `minimumi_${year}_${month}`, value: variant.mins, updated_at: new Date().toISOString() },
+      { key: `minimumi_${year}_${month}`, value: novogodisnji ? { ...variant.mins, novogodisnji: true } : variant.mins, updated_at: new Date().toISOString() },
       { onConflict: "key" }
     );
 
@@ -393,17 +400,20 @@ async function genRenderDraftStats(year, month, rows) {
   });
 
   const p2 = (n) => String(n).padStart(2, "0");
-  const belowMin = [];
+  const belowMin = [], aboveNg = [];
+  const ngFilter = month === 1 && !!(mins && mins.novogodisnji);
   let dailyHtml = "<thead><tr><th>Datum</th><th>I</th><th>MS</th><th>II</th><th>MS</th><th>III</th><th>Ukupno</th></tr></thead><tbody>";
   for (let d = 1; d <= nDays; d++) {
     const key = dateKey(year, month, d);
     const dd = day[key] || { I: 0, II: 0, III: 0, MSI: 0, MSII: 0, wI: 0, wII: 0, wIII: 0 };
     // Utorak/sreda/četvrtak (ne praznik): III mora imati maksimum (minimum + 1).
     const dtD = new Date(year, month - 1, d);
-    const midweek = !isHolidayOrWeekendLike(dtD) && [2, 3, 4].includes(dtD.getDay());
+    const ngDay = ngFilter && (d === 1 || d === 7); // novogodišnji filter: tih dana važi običan minimum
+    const midweek = !ngDay && !isHolidayOrWeekendLike(dtD) && [2, 3, 4].includes(dtD.getDay());
     const need = (c) => (mins ? mins[c] + (c === "III" && midweek ? 1 : 0) : 0);
     const low = (c) => mins && dd["w" + c] < need(c);
     ["I", "II", "III"].forEach(c => { if (low(c)) belowMin.push(`${p2(d)}.${p2(month)}. ${c} smena (${dd["w" + c]}/${need(c)})`); });
+    if (ngDay) ["I", "II", "III"].forEach(c => { if (dd["w" + c] > mins[c]) aboveNg.push(`${p2(d)}.${p2(month)}. ${c} smena (${dd["w" + c]}/${mins[c]})`); });
     const cell = (c) => `<td class="${low(c) ? "gen-low" : ""}">${dd[c]}</td>`;
     const ms = (n) => `<td class="gen-ms">${n || ""}</td>`;
     const dow = DOW_SR[new Date(year, month - 1, d).getDay()];
@@ -442,6 +452,14 @@ async function genRenderDraftStats(year, month, rows) {
   fondHtml += "</tbody>";
   document.getElementById("gen-fond-table").innerHTML = fondHtml;
 
+  // Novogodišnji filter: radnici koji u nacrtu rade i 1. i 7. januara.
+  const ngBoth = [];
+  if (ngFilter) {
+    const worksOn = (d) => new Set(rows.filter(r => r.date === dateKey(year, month, d)).map(r => r.employee_id));
+    const ny = worksOn(1), xmas = worksOn(7);
+    emps.forEach(e => { if (e.funkcija === "radnik" && ny.has(e.id) && xmas.has(e.id)) ngBoth.push(e.name.toUpperCase()); });
+  }
+
   const chips = (title, list, top) => list.length
     ? `<div class="field-label" style="margin:${top}px 0 6px;">${title}</div>` + list.map(n => `<span class="underfond-chip">${n}</span>`).join("")
     : "";
@@ -449,7 +467,9 @@ async function genRenderDraftStats(year, month, rows) {
     chips("Smene ispod minimuma — popuniti ručno:", belowMin, 0) +
     chips("Nemaju pun fond — dopuniti ručno:", underfond, belowMin.length ? 10 : 0) +
     chips("Imaju višak smena — skinuti ručno:", overfond, 10) +
-    chips("Bez čekirane III, a imaju više od 6 III — prebaciti ručno:", tooManyIII, 10);
+    chips("Bez čekirane III, a imaju više od 6 III — prebaciti ručno:", tooManyIII, 10) +
+    chips("Praznici — više ljudi od minimuma:", aboveNg, 10) +
+    chips("Rade i 1. januara i za Božić 7. januara:", ngBoth, 10);
 }
 
 // Plutajući panel "Smene po zaposlenom" (I/II/III/13–21/21–05) — stalno vidljiv na strani Rasporedi.
@@ -700,5 +720,6 @@ document.addEventListener("admin-ready", () => {
   monthSelect.addEventListener("change", () => { genResetSuggest(); showSelectedDraft(); });
   yearInput.addEventListener("input", () => { genResetSuggest(); showSelectedDraft(); });
   genUpdateRunBtn();
+  genToggleNgFilter();
   showSelectedDraft(); // nacrt započet ranije ostaje i posle osvežavanja stranice
 });
