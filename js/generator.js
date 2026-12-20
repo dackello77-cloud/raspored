@@ -469,6 +469,7 @@ const GENERATOR_ATTEMPTS = 300;
 //   history:      employeeId -> {wk, iii} prosek po mesecu iz ranijih meseci (ravnomerna raspodela)
 //   novogodisnji: true (samo januar) — 1. i 7. januara radi tačno minimum po smeni, a ko je radio za
 //                 Novu godinu (1. januar, pa III smena 31. decembra) po mogućstvu je slobodan za Božić 7. januara
+//   ngExtra:      { dan: { smena: n } } — 1./7. januara n radnika više u smeni (monitoring je tog dana slobodan)
 function generateRadniciSchedule(radnici, variant, year, month, weeks, weeklyOverridesMap, forcedOff, monitoringFixedForOverrides, opts) {
   opts = { ...(opts || {}) };
   const nDays = daysInMonth(year, month);
@@ -679,7 +680,9 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
   const holidayFilter = !!opts.novogodisnji && month === 1;
   const isNgDay = (d) => holidayFilter && (d === 1 || d === 7);
   if (holidayFilter) { weekendLike[1] = true; weekendLike[7] = true; }
-  const maxOf = (d, code) => (isNgDay(d) ? variant.mins[code] : variant.maxs[code]);
+  // Tačan broj radnika 1./7. januara: minimum + po jedan za svakog slobodnog monitoringa te smene (do maksimuma).
+  const ngNeed = (d, code) => Math.min(variant.maxs[code], variant.mins[code] + ((opts.ngExtra && opts.ngExtra[d] && opts.ngExtra[d][code]) || 0));
+  const maxOf = (d, code) => (isNgDay(d) ? ngNeed(d, code) : variant.maxs[code]);
 
   const prevTail = opts.prevTail || {};
   const get = (id, d) => {
@@ -691,7 +694,7 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
   // Utorak, sreda, četvrtak (radni dan, ne praznik): III smena uvek ima maksimalan broj
   // (2/3 -> 3, 3/4 -> 4). Za te dane maksimum III važi kao minimum.
   const midweekIII = (d) => !weekendLike[d] && (dow[d] === 2 || dow[d] === 3 || dow[d] === 4);
-  const minOf = (d, code) => (code === "III" && midweekIII(d) ? variant.maxs.III : variant.mins[code]);
+  const minOf = (d, code) => (isNgDay(d) ? ngNeed(d, code) : code === "III" && midweekIII(d) ? variant.maxs.III : variant.mins[code]);
 
   const counts = [];
   for (let d = 1; d <= nDays; d++) {
@@ -1033,6 +1036,10 @@ function generateRadniciAttempt(radnici, variant, year, month, weeks, weeklyOver
   trimNgDays();
   reduceNgClash(false);
   trimNgDays();
+  // Pojačana smena (monitoring slobodan) popunjava se odmah, dok radnici još imaju mesta do fonda.
+  if (holidayFilter) [1, 7].forEach(d => SHIFT_CODES.forEach(code => {
+    while (counts[d][code] < minOf(d, code) && tryFill(d, code, true, false, everyone)) { /* puni do potrebnog broja */ }
+  }));
 
   // ---------- Zamene — pun fond, PRE dopune redovnih radnika ----------
   // Pored preuzetih smena (odmor), zamena radi u blokovima: najviše 5 dana rada,

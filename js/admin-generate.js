@@ -275,9 +275,22 @@ async function genHandleRun() {
     const prevTail = await genFetchPrevTail([...radnici, ...zamene].map(e => e.id), year, month);
     const history = await genFetchHistory(radnici.map(e => e.id), year, month);
 
+    // Monitoring slobodan 1. ili 7. januara -> njegova smena dobija jednog radnika više.
+    const ngExtra = {};
+    if (novogodisnji) [1, 7].forEach(d => {
+      const key = dateKey(year, month, d);
+      employees.filter(e => e.funkcija === "monitoring").forEach(e => {
+        const shift = fixedNoVac[e.id] && fixedNoVac[e.id][key];
+        const now = fixedMapAll[e.id] && fixedMapAll[e.id][key];
+        if (!["I", "II", "III"].includes(shift) || now === shift) return;
+        ngExtra[d] = ngExtra[d] || {};
+        ngExtra[d][shift] = Math.min(variant.maxs[shift] - variant.mins[shift], (ngExtra[d][shift] || 0) + 1);
+      });
+    });
+
     const { scheduleMap: radniciMap, fondByEmployee, fondTarget, overfond, handoverFor } = generateRadniciSchedule(
       radnici, variant, year, month, weeks, weeklyOverridesMap, forcedOff, fixedMapAll,
-      { zamene, replacements, fixedNoVac, prevTail, fondReduce, history, novogodisnji }
+      { zamene, replacements, fixedNoVac, prevTail, fondReduce, history, novogodisnji, ngExtra }
     );
 
     const combined = genBuildCombinedMap(radniciMap, fixedMapAll, employees);
@@ -337,7 +350,7 @@ async function genHandleRun() {
 
     // Minimum po smeni za ovaj mesec — HR ga vidi kad odobrava slobodan dan.
     await sb.from("settings").upsert(
-      { key: `minimumi_${year}_${month}`, value: novogodisnji ? { ...variant.mins, novogodisnji: true } : variant.mins, updated_at: new Date().toISOString() },
+      { key: `minimumi_${year}_${month}`, value: novogodisnji ? { ...variant.mins, novogodisnji: true, ngExtra } : variant.mins, updated_at: new Date().toISOString() },
       { onConflict: "key" }
     );
 
@@ -410,10 +423,10 @@ async function genRenderDraftStats(year, month, rows) {
     const dtD = new Date(year, month - 1, d);
     const ngDay = ngFilter && (d === 1 || d === 7); // novogodišnji filter: tih dana važi običan minimum
     const midweek = !ngDay && !isHolidayOrWeekendLike(dtD) && [2, 3, 4].includes(dtD.getDay());
-    const need = (c) => (mins ? mins[c] + (c === "III" && midweek ? 1 : 0) : 0);
+    const need = (c) => (mins ? mins[c] + ((ngDay && mins.ngExtra && mins.ngExtra[d] && mins.ngExtra[d][c]) || 0) + (c === "III" && midweek ? 1 : 0) : 0);
     const low = (c) => mins && dd["w" + c] < need(c);
     ["I", "II", "III"].forEach(c => { if (low(c)) belowMin.push(`${p2(d)}.${p2(month)}. ${c} smena (${dd["w" + c]}/${need(c)})`); });
-    if (ngDay) ["I", "II", "III"].forEach(c => { if (dd["w" + c] > mins[c]) aboveNg.push(`${p2(d)}.${p2(month)}. ${c} smena (${dd["w" + c]}/${mins[c]})`); });
+    if (ngDay) ["I", "II", "III"].forEach(c => { if (dd["w" + c] > need(c)) aboveNg.push(`${p2(d)}.${p2(month)}. ${c} smena (${dd["w" + c]}/${need(c)})`); });
     const cell = (c) => `<td class="${low(c) ? "gen-low" : ""}">${dd[c]}</td>`;
     const ms = (n) => `<td class="gen-ms">${n || ""}</td>`;
     const dow = DOW_SR[new Date(year, month - 1, d).getDay()];
