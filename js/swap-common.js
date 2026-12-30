@@ -11,6 +11,7 @@ const ZM_STATUS = {
   rejected_hr: "HR odbio",
   approved: "Odobreno",
   cancelled: "Otkazano",
+  returned: "Vraćen u raspored",
 };
 
 function zmFmtDate(iso) {
@@ -38,6 +39,24 @@ function zmEsc(s) {
   return String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+// Odobren slobodan dan (danas ili kasnije) koji HR još može da vrati u raspored
+// (sql/migration_051_vrati_slobodan_dan.sql).
+function zmToday() {
+  const d = belgradeNow();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function zmCanReturn(r) {
+  return r.kind === "day_off" && r.status === "approved" && r.date >= zmToday();
+}
+// "Ostaje slobodan" samo sklanja obaveštenje sa Rasporeda (na ovom uređaju); vraćanje ostaje na stranici Zamene.
+const ZM_KEPT_KEY = "slobodan-ostaje";
+function zmKeptIds() {
+  try { return JSON.parse(localStorage.getItem(ZM_KEPT_KEY)) || []; } catch (e) { return []; }
+}
+function zmKeep(id) {
+  try { localStorage.setItem(ZM_KEPT_KEY, JSON.stringify([...zmKeptIds(), id].slice(-300))); } catch (e) { /* bez pamćenja */ }
+}
+
 // Imena zaposlenih: names[employeeId] i names["p:" + profileId].
 async function zmFetchNames() {
   const { data } = await sb.from("employees").select("id, profile_id, funkcija, profiles(full_name)");
@@ -62,6 +81,12 @@ const ZM_ACTIONS = {
       <button type="button" class="btn btn-danger zm-reject">Odbij</button>
     </div>`,
   cancel: `<div class="zm-actions"><button type="button" class="btn btn-ghost zm-cancel">Otkaži zahtev</button></div>`,
+  // odobren slobodan dan: obaveštenje na Rasporedu (sa "Ostaje slobodan") i lista na stranici Zamene
+  approvedNotice: `<div class="zm-actions">
+      <button type="button" class="btn btn-primary zm-return">Vrati u raspored</button>
+      <button type="button" class="btn btn-ghost zm-keep">Ostaje slobodan</button>
+    </div>`,
+  returnable: `<div class="zm-actions"><button type="button" class="btn btn-primary zm-return">Vrati u raspored</button></div>`,
 };
 
 function zmItemHtml(r, names, actions) {
@@ -71,6 +96,7 @@ function zmItemHtml(r, names, actions) {
   const meta = [`Poslato ${new Date(r.created_at).toLocaleString("sr-RS", { dateStyle: "short", timeStyle: "short" })}`];
   if (!dayOff && r.worker_responded_at && r.status !== "rejected_worker") meta.push(`${b} potvrdio/la`);
   if (r.hr_responded_at && names["p:" + r.hr_profile_id]) meta.push(`HR: ${names["p:" + r.hr_profile_id]}`);
+  if (r.status === "returned" && names["p:" + r.returned_by]) meta.push(`Vratio/la: ${names["p:" + r.returned_by]}`);
   return `
     <div class="zm-item" data-id="${r.id}"${dayOff && actions === ZM_ACTIONS.hr ? ` data-staff-date="${r.date}" data-staff-shift="${r.requester_shift}"` : ""}>
       <div class="zm-item-head">
@@ -134,7 +160,10 @@ function zmNotify(requestId) {
 async function zmRun(promise, okText, requestId) {
   const { error } = await promise;
   if (!error) zmNotify(requestId);
-  await zmOnDone(error ? error.message : okText, !!error);
+  const msg = error && /dayoff_request_return/.test(error.message)
+    ? "Vraćanje slobodnog dana još nije uključeno — treba jednom pokrenuti SQL iz fajla sql/migration_051_vrati_slobodan_dan.sql u Supabase."
+    : error && error.message;
+  await zmOnDone(error ? msg : okText, !!error);
   if (typeof zmRefreshNavBadge === "function") zmRefreshNavBadge();
 }
 
@@ -145,6 +174,13 @@ document.addEventListener("click", (e) => {
   const id = item.dataset.id;
   if (e.target.closest(".zm-cancel")) {
     if (confirm("Otkazati ovaj zahtev za zamenu?")) zmRun(sb.rpc("swap_request_cancel", { p_id: id }), "Zahtev je otkazan.");
+  } else if (e.target.closest(".zm-return")) {
+    if (confirm("Vratiti zaposlenog u raspored? Slobodan dan se poništava i njegova smena se vraća.")) {
+      zmRun(sb.rpc("dayoff_request_return", { p_id: id }), "Slobodan dan je poništen — zaposleni ponovo radi tog dana.", id);
+    }
+  } else if (e.target.closest(".zm-keep")) {
+    zmKeep(id);
+    zmOnDone("U redu — slobodan dan ostaje. Kasnije možeš da ga vratiš na stranici Zamene.", false);
   } else if (e.target.closest(".zm-accept")) {
     zmRun(sb.rpc("swap_request_respond", { p_id: id, p_accept: true }), "Potvrđeno — zahtev ide HR manageru na odobrenje.", id);
   } else if (e.target.closest(".zm-decline")) {

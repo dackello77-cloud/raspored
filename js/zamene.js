@@ -37,7 +37,9 @@ async function zmLoadLists() {
   if (ZM.isHR) {
     zmRender("zm-hr", rows.filter(r => r.status === "pending_hr").sort((x, y) => x.date.localeCompare(y.date)), () => ZM_ACTIONS.hr,
       "Nema zahteva za odobrenje.");
-    zmRender("zm-history", rows.filter(r => !pending(r)).slice(0, 30), () => "", "Još nema završenih zahteva.");
+    zmRender("zm-approved", rows.filter(zmCanReturn).sort((x, y) => x.date.localeCompare(y.date)), () => ZM_ACTIONS.returnable,
+      "Nema odobrenih slobodnih dana.");
+    zmRender("zm-history", rows.filter(r => !pending(r) && !zmCanReturn(r)).slice(0, 30), () => "", "Još nema završenih zahteva.");
     zmFillStaffInfo(document.getElementById("zm-hr"));
   }
 }
@@ -93,6 +95,7 @@ zmOnDone = async (msg, isError) => {
     document.getElementById("zm-office-date").min = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
     document.getElementById("zm-office-sub").textContent = `${office.label} · ${office.hours}, pon–pet. Zahtev ide HR manageru na odobrenje.`;
   }
+  document.getElementById("zm-approved-card").classList.toggle("zm-hidden", !ZM.isHR);
   document.getElementById("zm-history-card").classList.toggle("zm-hidden", !ZM.isHR);
   if (ZM.isHR) slInit();
   fpInit(ZM.me, profile);

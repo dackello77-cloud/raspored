@@ -424,7 +424,8 @@ if (window.matchMedia("(hover: none)").matches) {
   }, true);
 }
 
-// Poruke na vrhu: zahtevi koji čekaju moj odgovor, a za HR i zahtevi za odobrenje.
+// Poruke na vrhu: zahtevi koji čekaju moj odgovor, a za HR i zahtevi za odobrenje i odobreni
+// slobodni dani koje može da vrati u raspored.
 let ZM_PROFILE = null;
 async function zmLoadInbox(profile) {
   if (profile) ZM_PROFILE = profile;
@@ -437,11 +438,19 @@ async function zmLoadInbox(profile) {
   if (error) { box.hidden = true; return; }
   const forMe = (data || []).filter(r => r.status === "pending_worker" && r.target_id === myId);
   const forHR = isHR ? (data || []).filter(r => r.status === "pending_hr") : [];
-  if (!forMe.length && !forHR.length) { box.hidden = true; return; }
+  let approved = [];
+  if (isHR) {
+    const kept = new Set(zmKeptIds());
+    const { data: off } = await sb.from("swap_requests").select("*")
+      .eq("kind", "day_off").eq("status", "approved").gte("date", zmToday()).order("date");
+    approved = (off || []).filter(r => !kept.has(r.id));
+  }
+  if (!forMe.length && !forHR.length && !approved.length) { box.hidden = true; return; }
   const { names } = await zmFetchNames();
   document.getElementById("zm-inbox-list").innerHTML =
     forMe.map(r => zmItemHtml(r, names, ZM_ACTIONS.incoming)).join("") +
-    forHR.map(r => zmItemHtml(r, names, ZM_ACTIONS.hr)).join("");
+    forHR.map(r => zmItemHtml(r, names, ZM_ACTIONS.hr)).join("") +
+    approved.map(r => zmItemHtml(r, names, ZM_ACTIONS.approvedNotice)).join("");
   box.hidden = false;
   zmFillStaffInfo(box);
 }
